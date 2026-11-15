@@ -5,6 +5,7 @@
 - will require mosse
 - pipeline: 
 
+https://react.dev/learn/importing-and-exporting-components
 
 End points
 | User action              | API endpoint                    | Method |
@@ -14,3 +15,4 @@ End points
 | Get prediction           | `/recordings/{recording_id}/prediction` | `GET` |
 
 Another endpoint will be added if generating predictions take a long time
+
