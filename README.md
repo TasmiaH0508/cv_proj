@@ -1,18 +1,15 @@
-# cv_proj
+# Title
+
+How?
+1. Do a simple motion tracking of the finger using MOSSE. 
+2. Bound a box around the index finger. The user moves the box to the right square in the grid. 
+3. Computer 
+
+falling fruit
+
+What does MOSSE need?
 
 
-- Idea: do a ASL detection project, where only one word is deetected and its meaning is displayed
-- will require mosse
-- pipeline: 
+For frontend:
 
-https://react.dev/learn/importing-and-exporting-components
-
-End points
-| User action              | API endpoint                    | Method |
-|--------------------------|---------------------------------|--------|
-| Start recording         | `/recordings/start`                  | `POST` |
-| Stop recording           | `/recordings/{recording_id}/stop` | `POST` |
-| Get prediction           | `/recordings/{recording_id}/prediction` | `GET` |
-
-Another endpoint will be added if generating predictions take a long time
-
+For backend: FastAPI
