@@ -29,11 +29,14 @@ def convert_to_grayscale(img, weights=(0.299, 0.587, 0.114)):
     
     return img_gray
 
-def extract_template_from_grayscale_image(grayscale_img, x, y, width, height, display_template=True):
-    if len(grayscale_img.shape) != 2:
-        raise ValueError('Ensure that the image is grayscale')
+def extract_template(img, x, y, width, height, display_template=True):
+    is_grayscale = len(img.shape) == 2
 
-    img_height, img_width = grayscale_img.shape
+    if is_grayscale:
+        img_height, img_width = img.shape
+    else:
+        img_height, img_width, _ = img.shape
+
     is_valid_coordinate = 0 <= x < img_height and 0 <= y < img_width
     if not is_valid_coordinate:
         raise ValueError('Coordinates not valid')
@@ -43,9 +46,13 @@ def extract_template_from_grayscale_image(grayscale_img, x, y, width, height, di
     top_y = max(0, int(y - height / 2))
     bottom_y = min(img_width, int(y + height / 2))
 
-    chosen_template = grayscale_img[left_x:right_x, top_y:bottom_y]
+    if is_grayscale:
+        chosen_template = img[left_x:right_x, top_y:bottom_y]
+    else:
+        chosen_template = img[left_x:right_x, top_y:bottom_y, :]
+
     if display_template:
-        show_image(chosen_template, is_grayscale=True)
+        show_image(chosen_template, is_grayscale=is_grayscale)
 
     return chosen_template
 
@@ -68,14 +75,28 @@ def normalise_intensity_values(img):
     normalised_img = (img - img_mean) / (img_std + 1e-5)
     return normalised_img
 
-def get_hann_window(img):
+def apply_hann_window_to_image(img):
+    '''
+    Last stage of preprocessing, after normlisation. 
+    '''
     height, width = img.shape
     w_y = np.hanning(height)
     w_x = np.hanning(width)
     window_2d = np.outer(w_y, w_x)
-    return window_2d
+    res = window_2d * img
+    return res
 
-def show_image(img, is_grayscale=False):
+def apply_preprocessing_pipeline_to_image(img):
+    '''
+    Takes img/template and passes through pipeline
+    '''
+    grayscale_img = convert_to_grayscale(img)
+    log_transform = apply_logarithmic_transform(grayscale_img)
+    norm_img = normalise_intensity_values(log_transform)
+    hann_window_res = apply_hann_window_to_image(norm_img)
+    return hann_window_res
+
+def show_image(img, is_grayscale=True):
     if is_grayscale:
         plt.imshow(img, cmap='gray', vmin=0, vmax=255)
     else:
