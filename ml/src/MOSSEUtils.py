@@ -2,7 +2,11 @@ import cv2
 
 import numpy as np
 
+from scipy.fft import fft2
+
 import matplotlib.pyplot as plt
+
+import PreprocessingUtils as pu
 
 def generate_warped_images_of_patch(patch, seed=101):
     '''
@@ -42,8 +46,8 @@ def generate_warped_images_of_patch(patch, seed=101):
         apply_affine(matrix)
 
     # Small translations
-    max_dx = 0.10 * width
-    max_dy = 0.10 * height
+    max_dx = 0.01 * width
+    max_dy = 0.01 * height
 
     for _ in range(8):
         dx = rng.uniform(-max_dx, max_dx)
@@ -68,7 +72,7 @@ def generate_warped_images_of_patch(patch, seed=101):
     # Combined rotation, scaling, and translation
     for _ in range(12):
         angle = rng.uniform(-10, 10)
-        scale = rng.uniform(0.90, 1.10)
+        scale = rng.uniform(0.95, 1.05)
         dx = rng.uniform(-0.08 * width, 0.08 * width)
         dy = rng.uniform(-0.08 * height, 0.08 * height)
 
@@ -135,5 +139,57 @@ def show_target_response(gaussian_response):
     '''
     plt.imshow(gaussian_response, cmap='RdBu')
 
-def get_initial_MOSSE_filter():
+def get_initial_MOSSE_filter(list_warped_img:list, target_response):
+    '''
+    Uses warped transformations of img
+    '''
+    height, width = list_warped_img[0].shape
+
+    X = np.empty(
+        (len(list_warped_img), height, width),
+        dtype=np.complex128
+    )
+    for i in range(len(list_warped_img)):
+        fourier_applied_to_warped_img = fft2(list_warped_img[i])
+        X[i, :, :] = fourier_applied_to_warped_img
+
+    X_conj = np.conj(X)
+
+    fourier_transformed_response = fft2(target_response)
+    print(fourier_transformed_response.shape)
+
+    A = np.sum(X_conj * fourier_transformed_response, axis=0)
+    B = np.sum(X_conj * X, axis=0)
+
+    initial_mosse_filter = A / (B + 1e-5)
+    return initial_mosse_filter
+
+def extract_and_preprocess_search_region(next_img_frame, curr_x, curr_y, search_range_in_x, search_range_in_y):
+    '''
+    Returns the search region as a numpy array. Correlation can be applied using a template after relevant preprocessing. 
+
+    `next_img_frame` is the raw img. 
+    '''
+    is_one_channel = len(next_img_frame.shape) == 2
+    if is_one_channel:
+        height, width = next_img_frame.shape
+    else:
+        height, width, _ = next_img_frame.shape
+
+    start_x = max(0, int(curr_x - search_range_in_x / 2))
+    end_x = min(width, int(curr_x + search_range_in_x / 2))
+    start_y = max(0, int(curr_y - search_range_in_y / 2))
+    end_y = min(height, int(curr_y + search_range_in_y / 2))
+
+    extracted_search_region = next_img_frame[start_y:end_y, start_x:end_x]
+    preprocessed_search_region = pu.apply_preprocessing_pipeline_to_image(extracted_search_region)
+    return preprocessed_search_region
+
+def perform_normalised_cross_correlation(preprocessed_search_region, template):
+    '''
+    Performs normalised cross correlation using matrix multiplication
+    '''    
+    raise NotImplementedError
+
+def get_next_location(extracted_search_region):
     raise NotImplementedError

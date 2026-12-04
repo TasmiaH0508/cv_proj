@@ -30,6 +30,9 @@ def convert_to_grayscale(img, weights=(0.299, 0.587, 0.114)):
     return img_gray
 
 def extract_template(img, x, y, width, height, display_template=True):
+    '''
+    If it goes out of the window, trimming may be done. 
+    '''
     is_grayscale = len(img.shape) == 2
 
     if is_grayscale:
@@ -46,10 +49,7 @@ def extract_template(img, x, y, width, height, display_template=True):
     top_y = max(0, int(y - height / 2))
     bottom_y = min(img_width, int(y + height / 2))
 
-    if is_grayscale:
-        chosen_template = img[left_x:right_x, top_y:bottom_y]
-    else:
-        chosen_template = img[left_x:right_x, top_y:bottom_y, :]
+    chosen_template = img[top_y:bottom_y, left_x:right_x,]
 
     if display_template:
         show_image(chosen_template, is_grayscale=is_grayscale)
