@@ -181,29 +181,35 @@ def perform_cross_correlation_and_get_displacement(search_region, filter):
 
     Returns correlation result and displacement from centre to peak coordinates. 
     '''
+    # `search_region` is spatial data here.  The MOSSE filter is stored in
+    # Fourier space, so convert it back before using OpenCV's efficient,
+    # memory-bounded sliding correlation.  Building a matrix containing every
+    # window can require tens of gigabytes for a 500x500 search region.
     search_region_rows, search_region_cols = search_region.shape
     filter_height, filter_width = filter.shape
-    num_windows_horizontal = search_region_cols - filter_width + 1
-    num_windows_vertical = search_region_rows - filter_height + 1
-    num_windows = num_windows_vertical * num_windows_horizontal
-    windows_matrix = np.empty((num_windows, filter_height * filter_width), dtype=np.complex128)
+    if filter_height > search_region_rows or filter_width > search_region_cols:
+        raise ValueError("The search region must be at least as large as the filter")
 
-    for i in range(num_windows_vertical):
-        for j in range(num_windows_horizontal):
-            window = search_region[i:i+filter_height, j:j+filter_width]
-            window_index = i * num_windows_vertical + j
-            windows_matrix[window_index, :] = window.flatten()
+    spatial_filter = np.fft.ifft2(filter).real.astype(np.float32)
+    spatial_search = np.asarray(search_region, dtype=np.float32)
+    correlation_res = cv2.matchTemplate(
+        spatial_search,
+        spatial_filter,
+        cv2.TM_CCORR_NORMED,
+    )
 
-    filter_vector = np.reshape(filter.flatten(), (filter_height * filter_width, 1))
-    correlation_res = windows_matrix @ filter_vector
+    _, _, _, max_location = cv2.minMaxLoc(correlation_res)
+    peak_x, peak_y = max_location
+    peak_window_centre = (
+        peak_x + filter_width // 2,
+        peak_y + filter_height // 2,
+    )
+    search_centre = (search_region_cols // 2, search_region_rows // 2)
+    displacement = (
+        peak_window_centre[0] - search_centre[0],
+        peak_window_centre[1] - search_centre[1],
+    )
 
-    peak_window_coordinate_location_1d = np.argmax(correlation_res)
-    peak_window_row = peak_window_coordinate_location_1d // num_windows_vertical
-    peak_window_col = peak_window_coordinate_location_1d % num_windows_vertical
-    peak_window_centre = (peak_window_col + filter_width // 2, peak_window_row + filter_height // 2)
-    displacement = (search_region_cols - peak_window_centre[0], search_region_rows - peak_window_centre[1])
-
-    correlation_res = np.reshape(correlation_res, (num_windows_vertical, num_windows_horizontal))
     return correlation_res, displacement
 
 def get_next_location(curr_x, curr_y, next_img_frame, search_region_width, search_region_height, mosse_filter, display_response=True):
@@ -213,11 +219,13 @@ def get_next_location(curr_x, curr_y, next_img_frame, search_region_width, searc
     `next_img_frame` is the new frame that comes after the previous frame. 
     '''
     extracted_search_region = extract_and_preprocess_search_region(next_img_frame, curr_x, curr_y, search_region_width, search_region_height, display_region=False)
-    fourier_transform_for_search_region = fft2(extracted_search_region)
-    cross_correlation_res, displacement = perform_cross_correlation_and_get_displacement(fourier_transform_for_search_region, mosse_filter)
-    next_location = (curr_x + displacement[0], curr_y + displacement[1])
+    cross_correlation_res, displacement = perform_cross_correlation_and_get_displacement(
+        extracted_search_region,
+        mosse_filter,
+    )
+    next_location = (int(curr_x + displacement[0]), int(curr_y + displacement[1]))
 
-    response = ifft2(cross_correlation_res).real
+    response = cross_correlation_res
     if display_response:
         pu.show_image(response, is_grayscale=False)
 
