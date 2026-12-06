@@ -30,29 +30,55 @@ def convert_to_grayscale(img, weights=(0.299, 0.587, 0.114)):
     return img_gray
 
 def extract_template(img, x, y, width, height, display_template=True):
-    '''
-    If it goes out of the window, trimming may be done. 
-    '''
-    is_grayscale = len(img.shape) == 2
+    """
+    Extracts a fixed-size template centered at (x, y).
+
+    If the requested region extends beyond the image, the missing area is filled with black padding.
+    """
+    if width <= 0 or height <= 0:
+        raise ValueError("width and height must be positive")
+
+    img_height, img_width = img.shape[:2]
+    is_grayscale = img.ndim == 2
+
+    left_x = int(round(x - width / 2))
+    top_y = int(round(y - height / 2))
+
+    right_x = left_x + width
+    bottom_y = top_y + height
+
+    src_left = max(0, left_x)
+    src_top = max(0, top_y)
+    src_right = min(img_width, right_x)
+    src_bottom = min(img_height, bottom_y)
 
     if is_grayscale:
-        img_height, img_width = img.shape
+        chosen_template = np.zeros(
+            (height, width),
+            dtype=img.dtype
+        )
     else:
-        img_height, img_width, _ = img.shape
+        channels = img.shape[2]
+        chosen_template = np.zeros(
+            (height, width, channels),
+            dtype=img.dtype
+        )
 
-    is_valid_coordinate = 0 <= x < img_height and 0 <= y < img_width
-    if not is_valid_coordinate:
-        raise ValueError('Coordinates not valid')
-    
-    left_x = max(0, int(x - width / 2))
-    right_x = min(img_height, int(x + width / 2))
-    top_y = max(0, int(y - height / 2))
-    bottom_y = min(img_width, int(y + height / 2))
+    dst_left = src_left - left_x
+    dst_top = src_top - top_y
+    dst_right = dst_left + (src_right - src_left)
+    dst_bottom = dst_top + (src_bottom - src_top)
 
-    chosen_template = img[top_y:bottom_y, left_x:right_x,]
+    if src_right > src_left and src_bottom > src_top:
+        chosen_template[dst_top:dst_bottom, dst_left:dst_right] = (
+            img[src_top:src_bottom, src_left:src_right]
+        )
 
     if display_template:
-        show_image(chosen_template, is_grayscale=is_grayscale)
+        show_image(
+            chosen_template,
+            is_grayscale=is_grayscale
+        )
 
     return chosen_template
 

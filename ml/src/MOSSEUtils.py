@@ -2,7 +2,7 @@ import cv2
 
 import numpy as np
 
-from scipy.fft import fft2
+from scipy.fft import fft2, ifft2
 
 import matplotlib.pyplot as plt
 
@@ -141,7 +141,7 @@ def show_target_response(gaussian_response):
 
 def get_initial_MOSSE_filter(list_warped_img:list, target_response):
     '''
-    Uses warped transformations of img
+    Uses warped transformations of img. 
     '''
     height, width = list_warped_img[0].shape
 
@@ -156,7 +156,6 @@ def get_initial_MOSSE_filter(list_warped_img:list, target_response):
     X_conj = np.conj(X)
 
     fourier_transformed_response = fft2(target_response)
-    print(fourier_transformed_response.shape)
 
     A = np.sum(X_conj * fourier_transformed_response, axis=0)
     B = np.sum(X_conj * X, axis=0)
@@ -164,32 +163,49 @@ def get_initial_MOSSE_filter(list_warped_img:list, target_response):
     initial_mosse_filter = A / (B + 1e-5)
     return initial_mosse_filter
 
-def extract_and_preprocess_search_region(next_img_frame, curr_x, curr_y, search_range_in_x, search_range_in_y):
+def extract_and_preprocess_search_region(next_img_frame, curr_x, curr_y, search_region_width, search_range_height, display_region=True):
     '''
     Returns the search region as a numpy array. Correlation can be applied using a template after relevant preprocessing. 
 
     `next_img_frame` is the raw img. 
     '''
-    is_one_channel = len(next_img_frame.shape) == 2
-    if is_one_channel:
-        height, width = next_img_frame.shape
-    else:
-        height, width, _ = next_img_frame.shape
-
-    start_x = max(0, int(curr_x - search_range_in_x / 2))
-    end_x = min(width, int(curr_x + search_range_in_x / 2))
-    start_y = max(0, int(curr_y - search_range_in_y / 2))
-    end_y = min(height, int(curr_y + search_range_in_y / 2))
-
-    extracted_search_region = next_img_frame[start_y:end_y, start_x:end_x]
+    extracted_search_region = pu.extract_template(next_img_frame, curr_x, curr_y, search_region_width, search_range_height, display_template=display_region)
     preprocessed_search_region = pu.apply_preprocessing_pipeline_to_image(extracted_search_region)
     return preprocessed_search_region
 
-def perform_normalised_cross_correlation(preprocessed_search_region, template):
+def perform_cross_correlation(search_region, filter):
     '''
-    Performs normalised cross correlation using matrix multiplication
-    '''    
-    raise NotImplementedError
+    Performs cross correlation using matrix operations so that operations are faster. 
+    '''
+    search_region_rows, search_region_cols = search_region.shape
+    filter_height, filter_width = filter.shape
+    num_windows_horizontal = search_region_cols - filter_width + 1
+    num_windows_vertical = search_region_rows - filter_height + 1
+    num_windows = num_windows_vertical * num_windows_horizontal
+    search_matrix = np.empty((num_windows, filter_height * filter_width), dtype=np.complex128)
 
-def get_next_location(extracted_search_region):
+    for i in range(num_windows_vertical):
+        for j in range(num_windows_horizontal):
+            window = search_region[i:i+filter_height, j:j+filter_width]
+            window_index = i * num_windows_vertical + j
+            search_matrix[window_index, :] = window.flatten()
+
+    filter_vector = np.reshape(filter.flatten(), (filter_height * filter_width, 1))
+    correlation_res = search_matrix @ filter_vector
+    correlation_res = np.reshape(correlation_res, (num_windows_vertical, num_windows_horizontal))
+    return correlation_res
+
+def get_next_location(extracted_search_region, mosse_filter, display_response=True):
+    fourier_transform_for_search_region = fft2(extracted_search_region)
+    cross_correlation_with_mosse_filter = perform_cross_correlation(fourier_transform_for_search_region, mosse_filter)
+
+    response = ifft2(cross_correlation_with_mosse_filter).real
+    if display_response:
+        pu.show_image(response, is_grayscale=False)
+
+    # return the coordinates of the new peak or the displacement
+
+    # may need to return fourier_transform_for_search_region
+
+def update_mosse_filter(initial_mosse_filter, fourier_transform_for_search_region, learning_rate, A, B):
     raise NotImplementedError
