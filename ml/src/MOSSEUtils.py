@@ -142,6 +142,8 @@ def show_target_response(gaussian_response):
 def get_initial_MOSSE_filter(list_warped_img:list, target_response):
     '''
     Uses warped transformations of img. 
+
+    Returns starting MOSSE template as well as `A` and `B`, which will be used for modifying the kernel later. 
     '''
     height, width = list_warped_img[0].shape
 
@@ -161,7 +163,7 @@ def get_initial_MOSSE_filter(list_warped_img:list, target_response):
     B = np.sum(X_conj * X, axis=0)
 
     initial_mosse_filter = A / (B + 1e-5)
-    return initial_mosse_filter
+    return initial_mosse_filter, A, B
 
 def extract_and_preprocess_search_region(next_img_frame, curr_x, curr_y, search_region_width, search_range_height, display_region=True):
     '''
@@ -173,39 +175,50 @@ def extract_and_preprocess_search_region(next_img_frame, curr_x, curr_y, search_
     preprocessed_search_region = pu.apply_preprocessing_pipeline_to_image(extracted_search_region)
     return preprocessed_search_region
 
-def perform_cross_correlation(search_region, filter):
+def perform_cross_correlation_and_get_displacement(search_region, filter):
     '''
     Performs cross correlation using matrix operations so that operations are faster. 
+
+    Returns correlation result and displacement from centre to peak coordinates. 
     '''
     search_region_rows, search_region_cols = search_region.shape
     filter_height, filter_width = filter.shape
     num_windows_horizontal = search_region_cols - filter_width + 1
     num_windows_vertical = search_region_rows - filter_height + 1
     num_windows = num_windows_vertical * num_windows_horizontal
-    search_matrix = np.empty((num_windows, filter_height * filter_width), dtype=np.complex128)
+    windows_matrix = np.empty((num_windows, filter_height * filter_width), dtype=np.complex128)
 
     for i in range(num_windows_vertical):
         for j in range(num_windows_horizontal):
             window = search_region[i:i+filter_height, j:j+filter_width]
             window_index = i * num_windows_vertical + j
-            search_matrix[window_index, :] = window.flatten()
+            windows_matrix[window_index, :] = window.flatten()
 
     filter_vector = np.reshape(filter.flatten(), (filter_height * filter_width, 1))
-    correlation_res = search_matrix @ filter_vector
+    correlation_res = windows_matrix @ filter_vector
+
+    peak_window_coordinate_location_1d = np.argmax(correlation_res)
+    peak_window_row = peak_window_coordinate_location_1d // num_windows_vertical
+    peak_window_col = peak_window_coordinate_location_1d % num_windows_vertical
+    peak_window_centre = (peak_window_col + filter_width // 2, peak_window_row + filter_height // 2)
+    displacement = (search_region_cols - peak_window_centre[0], search_region_rows - peak_window_centre[1])
+
     correlation_res = np.reshape(correlation_res, (num_windows_vertical, num_windows_horizontal))
-    return correlation_res
+    return correlation_res, displacement
 
-def get_next_location(extracted_search_region, mosse_filter, display_response=True):
+def get_next_location(curr_x, curr_y, next_img_frame, search_region_width, search_region_height, mosse_filter, display_response=True):
+    '''
+    `curr_x` and `curr_y` is the position of the target in the previous frame. 
+
+    `next_img_frame` is the new frame that comes after the previous frame. 
+    '''
+    extracted_search_region = extract_and_preprocess_search_region(next_img_frame, curr_x, curr_y, search_region_width, search_region_height, display_region=False)
     fourier_transform_for_search_region = fft2(extracted_search_region)
-    cross_correlation_with_mosse_filter = perform_cross_correlation(fourier_transform_for_search_region, mosse_filter)
+    cross_correlation_res, displacement = perform_cross_correlation_and_get_displacement(fourier_transform_for_search_region, mosse_filter)
+    next_location = (curr_x + displacement[0], curr_y + displacement[1])
 
-    response = ifft2(cross_correlation_with_mosse_filter).real
+    response = ifft2(cross_correlation_res).real
     if display_response:
         pu.show_image(response, is_grayscale=False)
 
-    # return the coordinates of the new peak or the displacement
-
-    # may need to return fourier_transform_for_search_region
-
-def update_mosse_filter(initial_mosse_filter, fourier_transform_for_search_region, learning_rate, A, B):
-    raise NotImplementedError
+    return next_location
