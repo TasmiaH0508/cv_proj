@@ -165,7 +165,7 @@ def get_initial_MOSSE_filter(list_warped_img:list, target_response):
     initial_mosse_filter = A / (B + 1e-5)
     return initial_mosse_filter, A, B
 
-def extract_and_preprocess_search_region(next_img_frame, curr_x, curr_y, search_region_width, search_range_height, display_region=True):
+def extract_and_preprocess_region(next_img_frame, curr_x, curr_y, search_region_width, search_range_height, display_region=True):
     '''
     Returns the search region as a numpy array. Correlation can be applied using a template after relevant preprocessing. 
 
@@ -212,13 +212,14 @@ def perform_cross_correlation_and_get_displacement(search_region, filter):
 
     return correlation_res, displacement
 
+# todo: what if the mapped coordinate is of bounds of the original image?
 def get_next_location(curr_x, curr_y, next_img_frame, search_region_width, search_region_height, mosse_filter, display_response=True):
     '''
     `curr_x` and `curr_y` is the position of the target in the previous frame. 
 
     `next_img_frame` is the new frame that comes after the previous frame. 
     '''
-    extracted_search_region = extract_and_preprocess_search_region(next_img_frame, curr_x, curr_y, search_region_width, search_region_height, display_region=False)
+    extracted_search_region = extract_and_preprocess_region(next_img_frame, curr_x, curr_y, search_region_width, search_region_height, display_region=False)
     cross_correlation_res, displacement = perform_cross_correlation_and_get_displacement(
         extracted_search_region,
         mosse_filter,
@@ -230,3 +231,18 @@ def get_next_location(curr_x, curr_y, next_img_frame, search_region_width, searc
         pu.show_image(response, is_grayscale=False)
 
     return next_location
+
+def update_mosse_filter(curr_x, curr_y, current_frame, filter_height, filter_width, old_A, old_B, desired_gaussian, learning_rate):
+    '''
+    Returns `updated_mosse_filter`, `updated_A` and `updated_B`
+    '''
+    preprocessed_extracted_frame = extract_and_preprocess_region(current_frame, curr_x, curr_y, filter_width, filter_height, display_region=False)
+    fourier_transformed_input = fft2(preprocessed_extracted_frame)
+    A_new = desired_gaussian * np.conj(fourier_transformed_input)
+    B_new = fourier_transformed_input * np.conj(fourier_transformed_input)
+
+    updated_A = (1 - learning_rate) * old_A + learning_rate * A_new
+    updated_B = (1 - learning_rate) * old_B + learning_rate * B_new
+
+    mosse_filter = updated_A / (updated_B + 1e-5)
+    return mosse_filter, updated_A, updated_B
