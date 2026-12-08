@@ -212,19 +212,21 @@ def perform_cross_correlation_and_get_displacement(search_region, filter):
 
     return correlation_res, displacement
 
-# todo: what if the mapped coordinate is of bounds of the original image?
 def get_next_location(curr_x, curr_y, next_img_frame, search_region_width, search_region_height, mosse_filter, display_response=True):
     '''
     `curr_x` and `curr_y` is the position of the target in the previous frame. 
 
-    `next_img_frame` is the new frame that comes after the previous frame. 
+    `next_img_frame` is the new frame that comes after the previous frame.
     '''
+    original_frame_height, original_frame_width = next_img_frame.shape[:2]
     extracted_search_region = extract_and_preprocess_region(next_img_frame, curr_x, curr_y, search_region_width, search_region_height, display_region=False)
     cross_correlation_res, displacement = perform_cross_correlation_and_get_displacement(
         extracted_search_region,
         mosse_filter,
     )
-    next_location = (int(curr_x + displacement[0]), int(curr_y + displacement[1]))
+    next_location = [int(curr_x + displacement[0]), int(curr_y + displacement[1])]
+    next_location[0] = min(max(0, next_location[0]), original_frame_width - 1)
+    next_location[1] = min(max(0, next_location[1]), original_frame_height - 1)
 
     response = cross_correlation_res
     if display_response:
