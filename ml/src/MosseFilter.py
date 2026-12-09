@@ -4,7 +4,7 @@ import MosseUtils as mu
 import PreprocessingUtils as pu
 
 class MosseFilter():
-    def __init__(self, x:int, y:int, template_height:int, template_width:int, search_region_width:int, search_region_height:int, frames:list, lr=0.02):
+    def __init__(self, x:int, y:int, template_height:int, template_width:int, search_region_width:int, search_region_height:int, frames:list, lr=0.005):
         self.frames = frames
         self.x = x
         self.y = y
@@ -45,8 +45,7 @@ class MosseFilter():
 
         current_frame = self.frames[0]
         del self.frames[0]
-        # temp set display to true to see the response
-        new_coordinates = mu.get_next_location(self.x, self.y, current_frame, self.search_region_width, self.search_region_height, self.mosse_filter, display_response=True)
+        new_coordinates = mu.get_next_location(self.x, self.y, current_frame, self.search_region_width, self.search_region_height, self.mosse_filter, display_response=False)
         # this is also a debug statement
         pu.extract_template(current_frame, self.x, self.y, self.search_region_width, self.search_region_height)
         self.x = new_coordinates[0]
