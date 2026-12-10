@@ -171,12 +171,14 @@ def extract_and_preprocess_region(next_img_frame, curr_x, curr_y, search_region_
 
     `next_img_frame` is the raw img. 
     '''
-    extracted_search_region = pu.extract_template(next_img_frame, curr_x, curr_y, search_region_width, search_range_height, display_template=display_region)
-    preprocessed_search_region = pu.apply_preprocessing_pipeline_to_image(extracted_search_region)
-    return preprocessed_search_region
+    extracted_search_region, mask = pu.extract_template(next_img_frame, curr_x, curr_y, search_region_width, search_range_height, display_template=display_region)
+    preprocessed_search_region = pu.apply_preprocessing_pipeline_to_image(extracted_search_region, mask)
+    return preprocessed_search_region, mask
 
-def perform_cross_correlation_and_get_displacement(search_region, filter):
+# do correctness test for this
+def perform_cross_correlation_and_get_displacement(next_img_frame, curr_x, curr_y, search_region_width, search_region_height, filter):
     '''
+    Takes the full 3 dimensional frame, extracts search region and preprocesses it. 
     Performs cross correlation using matrix operations so that operations are faster. 
 
     Returns correlation result and displacement from centre to peak coordinates. 
@@ -185,6 +187,7 @@ def perform_cross_correlation_and_get_displacement(search_region, filter):
     # Fourier space, so convert it back before using OpenCV's efficient,
     # memory-bounded sliding correlation.  Building a matrix containing every
     # window can require tens of gigabytes for a 500x500 search region.
+    search_region, mask = extract_and_preprocess_region(next_img_frame, curr_x, curr_y, search_region_width, search_region_height, display_region=False)
     search_region_rows, search_region_cols = search_region.shape
     filter_height, filter_width = filter.shape
     if filter_height > search_region_rows or filter_width > search_region_cols:
@@ -198,7 +201,25 @@ def perform_cross_correlation_and_get_displacement(search_region, filter):
         cv2.TM_CCORR_NORMED,
     )
 
-    _, _, _, max_location = cv2.minMaxLoc(correlation_res)
+    padding_mask = mask.astype(np.uint8)
+    template_area = np.ones(
+        (filter_height, filter_width),
+        dtype=np.uint8,
+    )
+
+    padding_counts = cv2.matchTemplate(
+        padding_mask,
+        template_area,
+        cv2.TM_CCORR,
+    )
+
+    valid_locations = padding_counts == 0
+
+    masked_correlation = correlation_res.copy()
+    masked_correlation[~valid_locations] = -np.inf
+
+    _, _, _, max_location = cv2.minMaxLoc(masked_correlation)
+    
     peak_x, peak_y = max_location
     peak_window_centre = (
         peak_x + filter_width // 2,
@@ -218,15 +239,15 @@ def get_next_location(curr_x, curr_y, next_img_frame, search_region_width, searc
 
     `next_img_frame` is the new frame that comes after the previous frame.
     '''
-    original_frame_height, original_frame_width = next_img_frame.shape[:2]
-    extracted_search_region = extract_and_preprocess_region(next_img_frame, curr_x, curr_y, search_region_width, search_region_height, display_region=False)
     cross_correlation_res, displacement = perform_cross_correlation_and_get_displacement(
-        extracted_search_region,
-        mosse_filter,
+        next_img_frame,
+        curr_x,
+        curr_y,
+        search_region_width,
+        search_region_height,
+        mosse_filter
     )
     next_location = [int(curr_x + displacement[0]), int(curr_y + displacement[1])]
-    next_location[0] = min(max(0, next_location[0]), original_frame_width - 1)
-    next_location[1] = min(max(0, next_location[1]), original_frame_height - 1)
 
     response = cross_correlation_res
     if display_response:
@@ -234,11 +255,12 @@ def get_next_location(curr_x, curr_y, next_img_frame, search_region_width, searc
 
     return next_location
 
+# todo: consider how mask can affect template
 def update_mosse_filter(curr_x, curr_y, current_frame, filter_height, filter_width, old_A, old_B, desired_gaussian, learning_rate):
     '''
     Returns `updated_mosse_filter`, `updated_A` and `updated_B`
     '''
-    preprocessed_extracted_frame = extract_and_preprocess_region(current_frame, curr_x, curr_y, filter_width, filter_height, display_region=False)
+    preprocessed_extracted_frame, mask = extract_and_preprocess_region(current_frame, curr_x, curr_y, filter_width, filter_height, display_region=False)
     fourier_transformed_input = fft2(preprocessed_extracted_frame)
     A_new = desired_gaussian * np.conj(fourier_transformed_input)
     B_new = fourier_transformed_input * np.conj(fourier_transformed_input)
