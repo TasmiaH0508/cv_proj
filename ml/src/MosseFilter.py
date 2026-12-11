@@ -25,7 +25,7 @@ class MosseFilter():
         starting_frame = self.frames[0]
         del self.frames[0]
 
-        template = mu.extract_and_preprocess_region(starting_frame, self.x, self.y, self.template_width, self.template_height, display_region=False)
+        template, _ = mu.extract_and_preprocess_region(starting_frame, self.x, self.y, self.template_width, self.template_height, display_region=False)
         self.target_response = mu.create_target_response(template, 0.01 * min(self.template_height, self.template_width))
         list_warped_transforms = mu.generate_warped_images_of_patch(template)
 
@@ -47,7 +47,8 @@ class MosseFilter():
         del self.frames[0]
         new_coordinates = mu.get_next_location(self.x, self.y, current_frame, self.search_region_width, self.search_region_height, self.mosse_filter, display_response=False)
         # this is also a debug statement
-        pu.extract_template(current_frame, self.x, self.y, self.search_region_width, self.search_region_height)
+        grayscale_frame = pu.convert_to_grayscale(current_frame)
+        pu.extract_template(grayscale_frame, self.x, self.y, self.search_region_width, self.search_region_height)
         self.x = new_coordinates[0]
         self.y = new_coordinates[1]
 
