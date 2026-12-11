@@ -171,7 +171,8 @@ def extract_and_preprocess_region(next_img_frame, curr_x, curr_y, search_region_
 
     `next_img_frame` is the raw img. 
     '''
-    extracted_search_region, mask = pu.extract_template(next_img_frame, curr_x, curr_y, search_region_width, search_range_height, display_template=display_region)
+    grayscale_img = pu.convert_to_grayscale(next_img_frame)
+    extracted_search_region, mask = pu.extract_template(grayscale_img, curr_x, curr_y, search_region_width, search_range_height, display_template=display_region)
     preprocessed_search_region = pu.apply_preprocessing_pipeline_to_image(extracted_search_region, mask)
     return preprocessed_search_region, mask
 

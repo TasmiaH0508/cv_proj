@@ -123,8 +123,7 @@ def apply_preprocessing_pipeline_to_image(img, mask):
     '''
     Takes img/template and passes through pipeline. 
     '''
-    grayscale_img = convert_to_grayscale(img)
-    log_transform = apply_logarithmic_transform(grayscale_img, mask)
+    log_transform = apply_logarithmic_transform(img, mask)
     norm_img = normalise_intensity_values(log_transform, mask)
     hann_window_res = apply_hann_window_to_image(norm_img)
     return hann_window_res
