@@ -113,161 +113,105 @@ def generate_warped_images_of_patch(patch, seed=101):
 
     return warped_patches
 
-def create_target_response(patch, sigma, show_kernel=True):
+def create_target_response(patch, sigma=2.0, show_kernel=False):
     '''
-    `patch` is the template being used, after it has been warped and transformed by the pipeline. 
-
-    It is expected to have the shape (height, width). 
+    Gaussian, peak = 1, centred on pixel (h//2, w//2). `patch` is only used for its shape.
+    sigma is in PIXELS (the old 0.01*min(h, w) was well under 1 px: a near-delta target).
     '''
-    img_height, img_width = patch.shape
-
-    ax = np.linspace(-(img_width - 1) / 2., (img_width - 1) / 2., img_width)
-    ay = np.linspace(-(img_height - 1) / 2., (img_height - 1) / 2., img_height)
-    xx, yy = np.meshgrid(ax, ay)
-
-    kernel = np.exp(-0.5 * (np.square(yy) + np.square(xx)) / np.square(sigma))
-    kernel /= kernel.sum()
-
+    h, w = patch.shape[:2]
+    xx, yy = np.meshgrid(np.arange(w) - w // 2, np.arange(h) - h // 2)
+    kernel = np.exp(-0.5 * (xx ** 2 + yy ** 2) / sigma ** 2)
     if show_kernel:
         show_target_response(kernel)
-
     return kernel
 
 def show_target_response(gaussian_response):
-    '''
-    To display target response. 
-    '''
     plt.imshow(gaussian_response, cmap='RdBu')
+    plt.show()
 
-def get_initial_MOSSE_filter(list_warped_img:list, target_response):
+def get_initial_MOSSE_filter(list_warped_img: list, target_response, eps=1e-2):
     '''
-    Uses warped transformations of img. 
-
-    Returns starting MOSSE template as well as `A` and `B`, which will be used for modifying the kernel later. 
+    `list_warped_img` must already be preprocessed. Returns (filter, A, B).
+    A, B are AVERAGED over the samples so that their scale matches the single-frame
+    A_new / B_new used in the online update (previously they were sums).
+    The stored filter is H* = A / B, so response = ifft2(fft2(patch) * filter).
     '''
-    height, width = list_warped_img[0].shape
+    G = fft2(target_response)
+    A = np.zeros(G.shape, dtype=np.complex128)
+    B = np.zeros(G.shape, dtype=np.float64)
+    for img in list_warped_img:
+        F = fft2(img)
+        A += G * np.conj(F)
+        B += (F * np.conj(F)).real
+    A /= len(list_warped_img)
+    B /= len(list_warped_img)
+    return A / (B + eps), A, B
 
-    X = np.empty(
-        (len(list_warped_img), height, width),
-        dtype=np.complex128
-    )
-    for i in range(len(list_warped_img)):
-        fourier_applied_to_warped_img = fft2(list_warped_img[i])
-        X[i, :, :] = fourier_applied_to_warped_img
+def extract_and_preprocess_region(frame, curr_x, curr_y, width, height, display_region=False):
+    '''Raw RGB/gray frame -> preprocessed (height, width) float patch + mask.'''
+    gray = pu.convert_to_grayscale(frame)
+    patch, mask = pu.extract_template(gray, curr_x, curr_y, width, height, display_template=display_region)
+    return pu.apply_preprocessing_pipeline_to_image(patch, mask), mask
 
-    X_conj = np.conj(X)
+def compute_psr(response, exclude=5):
+    '''Peak-to-sidelobe ratio: confidence measure for the tracking result.'''
+    r, c = np.unravel_index(np.argmax(response), response.shape)
+    peak = response[r, c]
+    side = np.ones(response.shape, dtype=bool)
+    side[max(0, r - exclude):r + exclude + 1, max(0, c - exclude):c + exclude + 1] = False
+    sl = response[side]
+    return (peak - sl.mean()) / (sl.std() + 1e-5)
 
-    fourier_transformed_response = fft2(target_response)
-
-    A = np.sum(X_conj * fourier_transformed_response, axis=0)
-    B = np.sum(X_conj * X, axis=0)
-
-    initial_mosse_filter = A / (B + 1e-5)
-    return initial_mosse_filter, A, B
-
-def extract_and_preprocess_region(next_img_frame, curr_x, curr_y, search_region_width, search_range_height, display_region=True):
+def perform_cross_correlation_and_get_displacement(frame, curr_x, curr_y, width, height, mosse_filter, return_peak=False):
     '''
-    Returns the search region as a numpy array. Correlation can be applied using a template after relevant preprocessing. 
-
-    `next_img_frame` is the raw img. 
+    Crop a filter-sized window at the previous position, preprocess, multiply by the
+    filter in Fourier space and invert. The peak's offset from the window centre
+    (w//2, h//2) is the target's displacement. Returns (response, (dx, dy), psr).
     '''
-    grayscale_img = pu.convert_to_grayscale(next_img_frame)
-    extracted_search_region, mask = pu.extract_template(grayscale_img, curr_x, curr_y, search_region_width, search_range_height, display_template=display_region)
-    preprocessed_search_region = pu.apply_preprocessing_pipeline_to_image(extracted_search_region, mask)
-    return preprocessed_search_region, mask
+    patch, _ = extract_and_preprocess_region(frame, curr_x, curr_y, width, height)
+    response = np.real(ifft2(fft2(patch) * mosse_filter))
+    peak_y, peak_x = np.unravel_index(np.argmax(response), response.shape)
+    displacement = (int(peak_x - width // 2), int(peak_y - height // 2))
+    if return_peak:
+        return response, displacement, compute_psr(response), float(response.max())
+    return response, displacement, compute_psr(response)
 
-# do correctness test for this
-def perform_cross_correlation_and_get_displacement(next_img_frame, curr_x, curr_y, search_region_width, search_region_height, filter):
+def search_wide_region(frame, curr_x, curr_y, width, height, search_w, search_h, mosse_filter):
     '''
-    Takes the full 3 dimensional frame, extracts search region and preprocesses it. 
-    Performs cross correlation using matrix operations so that operations are faster. 
-
-    Returns correlation result and displacement from centre to peak coordinates. 
+    Fallback when the target is not found near the previous position. Slides a
+    filter-sized window over a (search_w x search_h) area in steps of half a window,
+    runs the normal Fourier response in each, and keeps the strongest peak.
+    Returns ([x, y], psr, peak).
     '''
-    # `search_region` is spatial data here.  The MOSSE filter is stored in
-    # Fourier space, so convert it back before using OpenCV's efficient,
-    # memory-bounded sliding correlation.  Building a matrix containing every
-    # window can require tens of gigabytes for a 500x500 search region.
-    search_region, mask = extract_and_preprocess_region(next_img_frame, curr_x, curr_y, search_region_width, search_region_height, display_region=False)
-    search_region_rows, search_region_cols = search_region.shape
-    filter_height, filter_width = filter.shape
-    if filter_height > search_region_rows or filter_width > search_region_cols:
-        raise ValueError("The search region must be at least as large as the filter")
+    step_x, step_y = max(1, width // 2), max(1, height // 2)
+    reach_x, reach_y = max(0, (search_w - width) // 2), max(0, (search_h - height) // 2)
+    xs = sorted(set(range(-reach_x, reach_x + 1, step_x)) | {-reach_x, reach_x, 0})
+    ys = sorted(set(range(-reach_y, reach_y + 1, step_y)) | {-reach_y, reach_y, 0})
+    best = None
+    for oy in ys:
+        for ox in xs:
+            _, (dx, dy), psr, peak = perform_cross_correlation_and_get_displacement(
+                frame, curr_x + ox, curr_y + oy, width, height, mosse_filter, return_peak=True)
+            if best is None or peak > best[2]:
+                best = ([curr_x + ox + dx, curr_y + oy + dy], psr, peak)
+    return best
 
-    spatial_filter = np.fft.ifft2(filter).real.astype(np.float32)
-    spatial_search = np.asarray(search_region, dtype=np.float32)
-    correlation_res = cv2.matchTemplate(
-        spatial_search,
-        spatial_filter,
-        cv2.TM_CCORR_NORMED,
-    )
-
-    padding_mask = mask.astype(np.uint8)
-    template_area = np.ones(
-        (filter_height, filter_width),
-        dtype=np.uint8,
-    )
-
-    padding_counts = cv2.matchTemplate(
-        padding_mask,
-        template_area,
-        cv2.TM_CCORR,
-    )
-
-    valid_locations = padding_counts == 0
-
-    masked_correlation = correlation_res.copy()
-    masked_correlation[~valid_locations] = -np.inf
-
-    _, _, _, max_location = cv2.minMaxLoc(masked_correlation)
-    
-    peak_x, peak_y = max_location
-    peak_window_centre = (
-        peak_x + filter_width // 2,
-        peak_y + filter_height // 2,
-    )
-    search_centre = (search_region_cols // 2, search_region_rows // 2)
-    displacement = (
-        peak_window_centre[0] - search_centre[0],
-        peak_window_centre[1] - search_centre[1],
-    )
-
-    return correlation_res, displacement
-
-def get_next_location(curr_x, curr_y, next_img_frame, search_region_width, search_region_height, mosse_filter, display_response=True):
-    '''
-    `curr_x` and `curr_y` is the position of the target in the previous frame. 
-
-    `next_img_frame` is the new frame that comes after the previous frame.
-    '''
-    cross_correlation_res, displacement = perform_cross_correlation_and_get_displacement(
-        next_img_frame,
-        curr_x,
-        curr_y,
-        search_region_width,
-        search_region_height,
-        mosse_filter
-    )
-    next_location = [int(curr_x + displacement[0]), int(curr_y + displacement[1])]
-
-    response = cross_correlation_res
+def get_next_location(curr_x, curr_y, frame, width, height, mosse_filter, display_response=False):
+    '''Returns ([new_x, new_y], psr).'''
+    response, disp, psr = perform_cross_correlation_and_get_displacement(
+        frame, curr_x, curr_y, width, height, mosse_filter)
     if display_response:
         pu.show_image(response, is_grayscale=False)
+    return [curr_x + disp[0], curr_y + disp[1]], psr
 
-    return next_location
+def update_mosse_filter(curr_x, curr_y, current_frame, filter_height, filter_width,
+                        old_A, old_B, desired_gaussian, learning_rate, eps=1e-2):
+    '''Running-average update. Returns (filter, A, B).'''
+    patch, _ = extract_and_preprocess_region(current_frame, curr_x, curr_y, filter_width, filter_height)
+    F = fft2(patch)
+    A = (1 - learning_rate) * old_A + learning_rate * desired_gaussian_fft(desired_gaussian) * np.conj(F)
+    B = (1 - learning_rate) * old_B + learning_rate * (F * np.conj(F)).real
+    return A / (B + eps), A, B
 
-# todo: consider how mask can affect template
-def update_mosse_filter(curr_x, curr_y, current_frame, filter_height, filter_width, old_A, old_B, desired_gaussian, learning_rate):
-    '''
-    Returns `updated_mosse_filter`, `updated_A` and `updated_B`
-    '''
-    preprocessed_extracted_frame, mask = extract_and_preprocess_region(current_frame, curr_x, curr_y, filter_width, filter_height, display_region=False)
-    fourier_transformed_input = fft2(preprocessed_extracted_frame)
-    A_new = desired_gaussian * np.conj(fourier_transformed_input)
-    B_new = fourier_transformed_input * np.conj(fourier_transformed_input)
-
-    updated_A = (1 - learning_rate) * old_A + learning_rate * A_new
-    updated_B = (1 - learning_rate) * old_B + learning_rate * B_new
-
-    mosse_filter = updated_A / (updated_B + 1e-5)
-    return mosse_filter, updated_A, updated_B
+def desired_gaussian_fft(g):
+    return fft2(g)
